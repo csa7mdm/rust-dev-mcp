@@ -1,0 +1,9 @@
+/target/
+/_scratch/
+/_archive/
+KICKOFF-PROMPT.md
+HANDOFF.md
+Cargo.lock
+*.log
+.DS_Store
+Thumbs.db

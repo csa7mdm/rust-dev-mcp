@@ -1,0 +1,39 @@
+[package]
+name = "rust-dev-mcp"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+authors = ["Ahmed Mustafa <ahmed@maqam.dev>"]
+license = "Apache-2.0"
+description = "Zero-unsafe, zero-dependency Rust MCP server for AI-agent borrow-checker diagnostics, ownership fix-plans, and anti-clone/unwrap/unsafe hygiene gates."
+readme = "README.md"
+homepage = "https://maqam.dev"
+repository = "https://github.com/csa7mdm/rust-dev-mcp"
+documentation = "https://docs.rs/rust-dev-mcp"
+keywords = ["mcp", "rust", "borrow-checker", "diagnostics", "ai-agent"]
+categories = ["development-tools", "command-line-utilities"]
+exclude = [
+    "_scratch/*",
+    "_archive/*",
+    "KICKOFF-PROMPT.md",
+    "HANDOFF.md",
+    ".github/*",
+    "docs/*",
+]
+
+[lib]
+name = "rust_dev_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "rust-dev-mcp"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,60 @@
+name: CI (3-OS Rust)
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions: read-all
+
+jobs:
+  check:
+    name: Build, Lint & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Rust toolchain components
+        shell: bash
+        run: |
+          rustc --version
+          cargo --version
+          rustup component add rustfmt clippy
+
+      - name: Format check
+        shell: bash
+        run: cargo fmt --all -- --check
+
+      - name: Clippy lint (zero warnings)
+        shell: bash
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run test suite
+        shell: bash
+        run: cargo test --all-targets
+
+      - name: Release build and dogfood selftest
+        shell: bash
+        run: |
+          cargo build --release
+          if [ -f target/release/rust-dev-mcp.exe ]; then
+            BIN="target/release/rust-dev-mcp.exe"
+          else
+            BIN="target/release/rust-dev-mcp"
+          fi
+          "$BIN" --version
+          "$BIN" selftest
+          "$BIN" hygiene .
+          "$BIN" overview .
+          SIZE=$(wc -c < "$BIN")
+          echo "Release binary size: ${SIZE} bytes"
+          test "$SIZE" -lt 1048576
