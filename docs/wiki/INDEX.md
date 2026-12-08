@@ -11,7 +11,10 @@
 - [Contributing Guide](../CONTRIBUTING.md): Invariants, local verification commands, and PR-first workflow.
 - [Agent Instructions](../AGENTS.md): Repository conventions for AI coding agents.
 
-## MCP Tool Contracts (v0.1.0)
-1. `rust_borrow_diagnostics`: Distills `cargo check --message-format=json` into compact ownership/borrow fix plans.
-2. `rust_hygiene_gate`: Lexer-accurate deterministic scan for `unsafe`, `.unwrap()`, `.expect()`, `.clone()`, and panic macros.
+## MCP Tool Contracts (v0.2.0)
+1. `rust_borrow_diagnostics`: Distills `cargo check --message-format=json` into compact ownership/borrow fix plans (including `E0503`, `E0508`, `E0373`).
+2. `rust_hygiene_gate`: Lexer-accurate deterministic scan for `unsafe`, `.unwrap()`, `.expect()`, `.clone()`, and panic macros (with custom `exclude_dirs`).
 3. `rust_crate_overview`: Zero-subprocess `Cargo.toml` metadata and crate posture summary.
+4. `rust_expand_macro_scoped`: Scoped single-item macro expansion with boilerplate stripping and safe static fallback.
+5. `rust_feature_matrix`: Zero-noise Cargo feature and target matrix gate with static `#[cfg(...)]` scan.
+6. `rust_bloat_diff`: Pure-Rust binary and WASM size regression guard with native WASM/PE section diffing.

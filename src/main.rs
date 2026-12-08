@@ -6,9 +6,12 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use rust_dev_mcp::bloat_diff::{self, BloatDiffRequest};
 use rust_dev_mcp::diagnostics::{self, DiagnoseRequest};
+use rust_dev_mcp::feature_matrix::{self, FeatureMatrixRequest};
 use rust_dev_mcp::hygiene::{self, HygieneRequest};
 use rust_dev_mcp::json::{self, JsonValue};
+use rust_dev_mcp::macro_expand::{self, ExpandMacroRequest};
 use rust_dev_mcp::mcp;
 use rust_dev_mcp::overview;
 
@@ -52,26 +55,7 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Some("hygiene") => {
-            let mut req = HygieneRequest::default();
-            if let Some(p) = args.get(1) {
-                req.path = PathBuf::from(p);
-            }
-            match hygiene::run_hygiene_gate(&req) {
-                Ok(report) => {
-                    println!("{}", report.to_json().to_compact_string());
-                    if report.verdict == "FAIL" {
-                        ExitCode::FAILURE
-                    } else {
-                        ExitCode::SUCCESS
-                    }
-                }
-                Err(e) => {
-                    eprintln!("rust-dev-mcp hygiene error: {e}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
+        Some("hygiene") => run_hygiene_cli(&args[1..]),
         Some("overview") => {
             let path = args
                 .get(1)
@@ -88,10 +72,234 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("expand") => run_expand_cli(&args[1..]),
+        Some("matrix") => run_matrix_cli(&args[1..]),
+        Some("bloat") => run_bloat_cli(&args[1..]),
         Some("selftest") => run_selftest(),
         Some(other) => {
             eprintln!("unknown subcommand: {other}");
             print_help();
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_hygiene_cli(rest: &[String]) -> ExitCode {
+    let mut req = HygieneRequest::default();
+    let mut i = 0usize;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--exclude-dir" => {
+                if let Some(val) = rest.get(i + 1) {
+                    req.exclude_dirs.push(val.to_string());
+                    i += 2;
+                } else {
+                    eprintln!("rust-dev-mcp hygiene error: --exclude-dir requires a value");
+                    return ExitCode::FAILURE;
+                }
+            }
+            "--include-tests" => {
+                req.include_tests = true;
+                i += 1;
+            }
+            "--json" => {
+                i += 1;
+            }
+            arg if arg.starts_with("--exclude-dir=") => {
+                if let Some(val) = arg.strip_prefix("--exclude-dir=") {
+                    req.exclude_dirs.push(val.to_string());
+                }
+                i += 1;
+            }
+            arg if !arg.starts_with('-') => {
+                req.path = PathBuf::from(arg);
+                i += 1;
+            }
+            other => {
+                eprintln!("rust-dev-mcp hygiene error: unknown flag {other}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    match hygiene::run_hygiene_gate(&req) {
+        Ok(report) => {
+            println!("{}", report.to_json().to_compact_string());
+            if report.verdict == "FAIL" {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            eprintln!("rust-dev-mcp hygiene error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_expand_cli(rest: &[String]) -> ExitCode {
+    let mut req = ExpandMacroRequest::default();
+    let mut i = 0usize;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--manifest-path" => {
+                if let Some(val) = rest.get(i + 1) {
+                    req.manifest_path = Some(val.to_string());
+                    i += 2;
+                } else {
+                    eprintln!("rust-dev-mcp expand error: --manifest-path requires a value");
+                    return ExitCode::FAILURE;
+                }
+            }
+            "--max-lines" => {
+                if let Some(val) = rest.get(i + 1).and_then(|s| s.parse::<usize>().ok()) {
+                    req.max_lines = val;
+                    i += 2;
+                } else {
+                    eprintln!("rust-dev-mcp expand error: --max-lines requires an integer");
+                    return ExitCode::FAILURE;
+                }
+            }
+            arg if !arg.starts_with('-') => {
+                if req.item.is_empty() {
+                    req.item = arg.to_string();
+                } else if req.manifest_path.is_none() {
+                    req.manifest_path = Some(arg.to_string());
+                }
+                i += 1;
+            }
+            other => {
+                eprintln!("rust-dev-mcp expand error: unknown flag {other}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    match macro_expand::run_expand_macro_scoped(&req) {
+        Ok(report) => {
+            println!("{}", report.to_json().to_compact_string());
+            if report.status == "command_failed" {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            eprintln!("rust-dev-mcp expand error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_matrix_cli(rest: &[String]) -> ExitCode {
+    let mut req = FeatureMatrixRequest::default();
+    let mut i = 0usize;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--target" => {
+                if let Some(val) = rest.get(i + 1) {
+                    req.targets.push(val.to_string());
+                    i += 2;
+                } else {
+                    eprintln!("rust-dev-mcp matrix error: --target requires a value");
+                    return ExitCode::FAILURE;
+                }
+            }
+            "--individual" => {
+                req.include_individual_features = true;
+                i += 1;
+            }
+            arg if !arg.starts_with('-') => {
+                req.manifest_path = Some(arg.to_string());
+                i += 1;
+            }
+            other => {
+                eprintln!("rust-dev-mcp matrix error: unknown flag {other}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    match feature_matrix::run_feature_matrix(&req) {
+        Ok(report) => {
+            println!("{}", report.to_json().to_compact_string());
+            if report.verdict == "FAIL" {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            eprintln!("rust-dev-mcp matrix error: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_bloat_cli(rest: &[String]) -> ExitCode {
+    let mut req = BloatDiffRequest::default();
+    let mut i = 0usize;
+    while i < rest.len() {
+        match rest[i].as_str() {
+            "--baseline" => {
+                if let Some(val) = rest.get(i + 1) {
+                    req.baseline_path = Some(val.to_string());
+                    i += 2;
+                } else {
+                    eprintln!("rust-dev-mcp bloat error: --baseline requires a path");
+                    return ExitCode::FAILURE;
+                }
+            }
+            "--baseline-bytes" => {
+                if let Some(val) = rest.get(i + 1).and_then(|s| s.parse::<u64>().ok()) {
+                    req.baseline_bytes = Some(val);
+                    i += 2;
+                } else {
+                    eprintln!("rust-dev-mcp bloat error: --baseline-bytes requires an integer");
+                    return ExitCode::FAILURE;
+                }
+            }
+            "--max-bytes" => {
+                if let Some(val) = rest.get(i + 1).and_then(|s| s.parse::<u64>().ok()) {
+                    req.max_bytes = Some(val);
+                    i += 2;
+                } else {
+                    eprintln!("rust-dev-mcp bloat error: --max-bytes requires an integer");
+                    return ExitCode::FAILURE;
+                }
+            }
+            "--max-growth-pct" => {
+                if let Some(val) = rest.get(i + 1).and_then(|s| s.parse::<f64>().ok()) {
+                    req.max_growth_pct = Some(val);
+                    i += 2;
+                } else {
+                    eprintln!("rust-dev-mcp bloat error: --max-growth-pct requires a number");
+                    return ExitCode::FAILURE;
+                }
+            }
+            arg if !arg.starts_with('-') => {
+                if req.current_path.is_empty() {
+                    req.current_path = arg.to_string();
+                } else if req.baseline_path.is_none() {
+                    req.baseline_path = Some(arg.to_string());
+                }
+                i += 1;
+            }
+            other => {
+                eprintln!("rust-dev-mcp bloat error: unknown flag {other}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    match bloat_diff::run_bloat_diff(&req) {
+        Ok(report) => {
+            println!("{}", report.to_json().to_compact_string());
+            if report.verdict == "FAIL" {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(e) => {
+            eprintln!("rust-dev-mcp bloat error: {e}");
             ExitCode::FAILURE
         }
     }
@@ -133,8 +341,8 @@ fn run_selftest() -> ExitCode {
         .and_then(JsonValue::as_array)
         .map(<[JsonValue]>::len)
         .unwrap_or(0);
-    if count != 3 {
-        eprintln!("selftest expected 3 tools, got {count}");
+    if count != 6 {
+        eprintln!("selftest expected 6 tools, got {count}");
         return ExitCode::FAILURE;
     }
     println!(
@@ -154,12 +362,15 @@ fn print_help() {
         "rust-dev-mcp {VERSION} - Zero-unsafe, zero-dependency Rust MCP server\n\
          \n\
          USAGE:\n\
-           rust-dev-mcp                  Run stdio MCP server (default)\n\
-           rust-dev-mcp serve            Run stdio MCP server\n\
-           rust-dev-mcp diagnose [path]  Run borrow/ownership JSON diagnostics\n\
-           rust-dev-mcp hygiene [path]   Run anti-unsafe/unwrap/clone hygiene gate\n\
-           rust-dev-mcp overview [path]  Inspect Cargo.toml and crate layout\n\
-           rust-dev-mcp selftest         Verify MCP JSON-RPC protocol round-trip\n\
-           rust-dev-mcp --version        Print version\n"
+           rust-dev-mcp                                    Run stdio MCP server (default)\n\
+           rust-dev-mcp serve                              Run stdio MCP server\n\
+           rust-dev-mcp diagnose [path]                    Run borrow/ownership JSON diagnostics\n\
+           rust-dev-mcp hygiene [path] [--exclude-dir d]   Run anti-unsafe/unwrap/clone hygiene gate\n\
+           rust-dev-mcp overview [path]                    Inspect Cargo.toml and crate layout\n\
+           rust-dev-mcp expand <item> [path]               Scoped single-item macro expansion\n\
+           rust-dev-mcp matrix [path] [--target triple]    Zero-noise feature & target matrix check\n\
+           rust-dev-mcp bloat <bin> [--baseline old]       Binary/WASM size & section diff guard\n\
+           rust-dev-mcp selftest                           Verify MCP JSON-RPC protocol round-trip\n\
+           rust-dev-mcp --version                          Print version\n"
     );
 }

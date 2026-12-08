@@ -549,6 +549,21 @@ pub fn classify_diagnostic(code: Option<&str>, message: &str) -> (&'static str, 
             true,
             "Finish using the active borrow before moving, or use `std::mem::take` / `Option::take` / borrow `&field` instead of moving out of a borrowed container.".to_string(),
         ),
+        Some("E0503") => (
+            "use_while_borrowed",
+            true,
+            "Finish using the active mutable borrow in a narrower block `{ ... }` before reading the owner, or copy small `Copy` values before borrowing; avoid `.clone()` unless independent ownership is required.".to_string(),
+        ),
+        Some("E0508") => (
+            "move_out_of_index",
+            true,
+            "Borrow the indexed element (`&arr[i]` / `&mut arr[i]`), use `std::mem::take` / `std::mem::replace` / `Option::take`, or consume via `.into_iter()` instead of moving out by index.".to_string(),
+        ),
+        Some("E0373") => (
+            "closure_lifetime_capture",
+            true,
+            "Prefer `std::thread::scope` or narrower borrow scopes so the closure can borrow without `'static`; otherwise transfer ownership with `move |...|` or share via `Arc` instead of cloning whole structs.".to_string(),
+        ),
         Some("E0596") | Some("E0594") => (
             "mutability_missing",
             true,
@@ -621,5 +636,32 @@ mod tests {
     fn rejects_flag_injection_in_args() {
         assert!(validate_safe_arg("package", "--evil").is_err());
         assert!(validate_safe_arg("feature", "ok_feat").is_ok());
+    }
+
+    #[test]
+    fn classifies_e0503_e0508_e0373_zero_clone_first() {
+        let (c1, b1, p1) = classify_diagnostic(
+            Some("E0503"),
+            "cannot use `x` because it was mutably borrowed",
+        );
+        assert_eq!(c1, "use_while_borrowed");
+        assert!(b1);
+        assert!(p1.contains("narrower block"));
+
+        let (c2, b2, p2) = classify_diagnostic(
+            Some("E0508"),
+            "cannot move out of type `[String; 2]`, a non-copy array",
+        );
+        assert_eq!(c2, "move_out_of_index");
+        assert!(b2);
+        assert!(p2.contains("std::mem::take"));
+
+        let (c3, b3, p3) = classify_diagnostic(
+            Some("E0373"),
+            "closure may outlive the current function, but it borrows `x`",
+        );
+        assert_eq!(c3, "closure_lifetime_capture");
+        assert!(b3);
+        assert!(p3.contains("std::thread::scope"));
     }
 }
