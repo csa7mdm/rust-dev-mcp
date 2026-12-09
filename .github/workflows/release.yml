@@ -39,7 +39,7 @@ jobs:
         shell: bash
         run: |
           rustc --version
-          cargo build --release --locked
+          cargo build --release --offline
           BIN="target/release/${{ matrix.bin }}"
           "$BIN" --version
           "$BIN" selftest
