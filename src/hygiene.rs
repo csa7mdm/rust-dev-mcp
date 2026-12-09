@@ -17,6 +17,7 @@ pub struct HygieneRequest {
     pub max_clones: usize,
     pub strict: bool,
     pub max_findings: usize,
+    pub exclude_dirs: Vec<String>,
 }
 
 impl Default for HygieneRequest {
@@ -27,6 +28,7 @@ impl Default for HygieneRequest {
             max_clones: 10,
             strict: true,
             max_findings: 100,
+            exclude_dirs: Vec::new(),
         }
     }
 }
@@ -52,6 +54,7 @@ pub struct HygieneReport {
     pub clone_count: usize,
     pub panic_macro_count: usize,
     pub max_clones_budget: usize,
+    pub excluded_dirs: Vec<String>,
     pub truncated: bool,
     pub findings: Vec<HygieneFinding>,
 }
@@ -73,6 +76,7 @@ impl HygieneReport {
                 ])
             })
             .collect();
+        let excluded: Vec<JsonValue> = self.excluded_dirs.iter().map(JsonValue::str_val).collect();
 
         JsonValue::object(vec![
             ("verdict", JsonValue::str_val(&self.verdict)),
@@ -95,6 +99,7 @@ impl HygieneReport {
                 "max_clones_budget",
                 JsonValue::Int(self.max_clones_budget as i64),
             ),
+            ("excluded_dirs", JsonValue::array(excluded)),
             ("truncated", JsonValue::Bool(self.truncated)),
             ("findings", JsonValue::array(items)),
         ])
@@ -106,13 +111,20 @@ pub fn run_hygiene_gate(req: &HygieneRequest) -> Result<HygieneReport, String> {
         return Err(format!("path does not exist: {}", req.path.display()));
     }
 
+    let normalized_excludes = normalize_exclude_dirs(&req.exclude_dirs);
+
     let mut files = Vec::new();
     if req.path.is_file() {
         if req.path.extension().and_then(|e| e.to_str()) == Some("rs") {
             files.push(req.path.clone());
         }
     } else {
-        collect_rs_files(&req.path, req.include_tests, &mut files);
+        collect_rs_files(
+            &req.path,
+            req.include_tests,
+            &normalized_excludes,
+            &mut files,
+        );
     }
     files.sort();
 
@@ -186,12 +198,56 @@ pub fn run_hygiene_gate(req: &HygieneRequest) -> Result<HygieneReport, String> {
         clone_count,
         panic_macro_count,
         max_clones_budget: req.max_clones,
+        excluded_dirs: normalized_excludes,
         truncated,
         findings,
     })
 }
 
-fn collect_rs_files(root: &Path, include_tests: bool, out: &mut Vec<PathBuf>) {
+fn normalize_exclude_dirs(raw: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for item in raw {
+        let cleaned = item
+            .trim()
+            .replace('\\', "/")
+            .trim_start_matches("./")
+            .trim_matches('/')
+            .to_string();
+        if !cleaned.is_empty() && !out.contains(&cleaned) {
+            out.push(cleaned);
+        }
+    }
+    out
+}
+
+fn is_custom_excluded(root: &Path, dir_path: &Path, dir_name: &str, excludes: &[String]) -> bool {
+    if excludes.is_empty() {
+        return false;
+    }
+    let rel = dir_path
+        .strip_prefix(root)
+        .unwrap_or(dir_path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let rel_trimmed = rel.trim_matches('/');
+    for pat in excludes {
+        if pat.contains('/') {
+            if rel_trimmed == pat || rel_trimmed.ends_with(&format!("/{pat}")) {
+                return true;
+            }
+        } else if dir_name == pat || rel_trimmed == pat {
+            return true;
+        }
+    }
+    false
+}
+
+fn collect_rs_files(
+    root: &Path,
+    include_tests: bool,
+    exclude_dirs: &[String],
+    out: &mut Vec<PathBuf>,
+) {
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -206,6 +262,7 @@ fn collect_rs_files(root: &Path, include_tests: bool, out: &mut Vec<PathBuf>) {
                     name_str.as_ref(),
                     "target" | ".git" | "node_modules" | "_scratch" | "_archive"
                 ) || (!include_tests && name_str.as_ref() == "tests")
+                    || is_custom_excluded(root, &path, name_str.as_ref(), exclude_dirs)
                 {
                     continue;
                 }
@@ -692,5 +749,36 @@ pub fn bad(v: Option<String>) -> String {
                 "panic_macro"
             ]
         );
+    }
+
+    #[test]
+    fn normalizes_and_matches_custom_exclude_dirs() {
+        let excludes = normalize_exclude_dirs(&[
+            "gen/".to_string(),
+            "./vendor\\proto/".to_string(),
+            "gen".to_string(),
+            "  ".to_string(),
+        ]);
+        assert_eq!(excludes, vec!["gen", "vendor/proto"]);
+
+        let root = Path::new("crate_root");
+        assert!(is_custom_excluded(
+            root,
+            &root.join("gen"),
+            "gen",
+            &excludes
+        ));
+        assert!(is_custom_excluded(
+            root,
+            &root.join("vendor").join("proto"),
+            "proto",
+            &excludes
+        ));
+        assert!(!is_custom_excluded(
+            root,
+            &root.join("src"),
+            "src",
+            &excludes
+        ));
     }
 }

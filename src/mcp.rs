@@ -6,9 +6,12 @@
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 
+use crate::bloat_diff::{self, BloatDiffRequest};
 use crate::diagnostics::{self, DiagnoseRequest};
+use crate::feature_matrix::{self, FeatureMatrixRequest};
 use crate::hygiene::{self, HygieneRequest};
 use crate::json::{self, JsonValue};
+use crate::macro_expand::{self, ExpandMacroRequest};
 use crate::overview;
 
 const SERVER_NAME: &str = "rust-dev-mcp";
@@ -302,6 +305,14 @@ pub fn tool_definitions() -> JsonValue {
                                     "max_findings",
                                     schema_prop("integer", "Maximum findings returned (default: 100, max: 500)."),
                                 ),
+                                (
+                                    "exclude_dirs",
+                                    JsonValue::object(vec![
+                                        ("type", JsonValue::str_val("array")),
+                                        ("items", JsonValue::object(vec![("type", JsonValue::str_val("string"))])),
+                                        ("description", JsonValue::str_val("Optional custom directory names or relative paths to skip (e.g. `gen`, `vendor/proto`).")),
+                                    ]),
+                                ),
                             ]),
                         ),
                     ]),
@@ -325,6 +336,189 @@ pub fn tool_definitions() -> JsonValue {
                                 "path",
                                 schema_prop("string", "Crate directory or Cargo.toml path (default: current directory)."),
                             )]),
+                        ),
+                    ]),
+                ),
+            ]),
+            JsonValue::object(vec![
+                ("name", JsonValue::str_val("rust_expand_macro_scoped")),
+                (
+                    "description",
+                    JsonValue::str_val(
+                        "Expand a single Rust item via `cargo expand <item>` with boilerplate stripping (~80% token savings vs full crate expand) and safe static macro fallback if `cargo-expand` is not installed.",
+                    ),
+                ),
+                (
+                    "inputSchema",
+                    JsonValue::object(vec![
+                        ("type", JsonValue::str_val("object")),
+                        ("required", JsonValue::array(vec![JsonValue::str_val("item")])),
+                        (
+                            "properties",
+                            JsonValue::object(vec![
+                                (
+                                    "item",
+                                    schema_prop("string", "Rust item path to expand (e.g. `my_mod::MyStruct` or `main`)."),
+                                ),
+                                (
+                                    "manifest_path",
+                                    schema_prop("string", "Path to Cargo.toml or crate directory (default: current directory)."),
+                                ),
+                                (
+                                    "package",
+                                    schema_prop("string", "Optional workspace package name (`--package`)."),
+                                ),
+                                (
+                                    "lib",
+                                    schema_prop("boolean", "Expand library target (`--lib`)."),
+                                ),
+                                (
+                                    "bin",
+                                    schema_prop("string", "Expand named binary target (`--bin`)."),
+                                ),
+                                (
+                                    "all_features",
+                                    schema_prop("boolean", "Enable all Cargo features (`--all-features`)."),
+                                ),
+                                (
+                                    "no_default_features",
+                                    schema_prop("boolean", "Disable default Cargo features (`--no-default-features`)."),
+                                ),
+                                (
+                                    "features",
+                                    JsonValue::object(vec![
+                                        ("type", JsonValue::str_val("array")),
+                                        ("items", JsonValue::object(vec![("type", JsonValue::str_val("string"))])),
+                                        ("description", JsonValue::str_val("Optional explicit Cargo feature list.")),
+                                    ]),
+                                ),
+                                (
+                                    "max_lines",
+                                    schema_prop("integer", "Maximum expanded lines returned (default: 120, range: 10-500)."),
+                                ),
+                                (
+                                    "include_comments",
+                                    schema_prop("boolean", "Keep generated comments/doc attrs (default: false)."),
+                                ),
+                            ]),
+                        ),
+                    ]),
+                ),
+            ]),
+            JsonValue::object(vec![
+                ("name", JsonValue::str_val("rust_feature_matrix")),
+                (
+                    "description",
+                    JsonValue::str_val(
+                        "Zero-noise Cargo feature and target matrix checker (`--no-default-features`, default, `--all-features`, individual/custom features, and cross targets like `wasm32-unknown-unknown`) with static `#[cfg(...)]` scan.",
+                    ),
+                ),
+                (
+                    "inputSchema",
+                    JsonValue::object(vec![
+                        ("type", JsonValue::str_val("object")),
+                        (
+                            "properties",
+                            JsonValue::object(vec![
+                                (
+                                    "manifest_path",
+                                    schema_prop("string", "Path to Cargo.toml or crate directory (default: current directory)."),
+                                ),
+                                (
+                                    "package",
+                                    schema_prop("string", "Optional workspace package name (`--package`)."),
+                                ),
+                                (
+                                    "include_no_default",
+                                    schema_prop("boolean", "Check `--no-default-features` cell (default: true)."),
+                                ),
+                                (
+                                    "include_default",
+                                    schema_prop("boolean", "Check default features cell (default: true)."),
+                                ),
+                                (
+                                    "include_all_features",
+                                    schema_prop("boolean", "Check `--all-features` cell when features exist (default: true)."),
+                                ),
+                                (
+                                    "include_individual_features",
+                                    schema_prop("boolean", "Check each declared feature individually with `--no-default-features` (default: false)."),
+                                ),
+                                (
+                                    "extra_feature_sets",
+                                    JsonValue::object(vec![
+                                        ("type", JsonValue::str_val("array")),
+                                        (
+                                            "items",
+                                            JsonValue::object(vec![
+                                                ("type", JsonValue::str_val("array")),
+                                                ("items", JsonValue::object(vec![("type", JsonValue::str_val("string"))])),
+                                            ]),
+                                        ),
+                                        ("description", JsonValue::str_val("Optional custom feature combination arrays.")),
+                                    ]),
+                                ),
+                                (
+                                    "targets",
+                                    JsonValue::object(vec![
+                                        ("type", JsonValue::str_val("array")),
+                                        ("items", JsonValue::object(vec![("type", JsonValue::str_val("string"))])),
+                                        ("description", JsonValue::str_val("Optional target triples (e.g. `wasm32-unknown-unknown`).")),
+                                    ]),
+                                ),
+                                (
+                                    "max_errors_per_cell",
+                                    schema_prop("integer", "Maximum errors kept per matrix cell (default: 5, max: 20)."),
+                                ),
+                            ]),
+                        ),
+                    ]),
+                ),
+            ]),
+            JsonValue::object(vec![
+                ("name", JsonValue::str_val("rust_bloat_diff")),
+                (
+                    "description",
+                    JsonValue::str_val(
+                        "Pure-Rust binary and WASM size regression guard with native WASM/PE section diffing, byte budget enforcement, and shrink hints.",
+                    ),
+                ),
+                (
+                    "inputSchema",
+                    JsonValue::object(vec![
+                        ("type", JsonValue::str_val("object")),
+                        (
+                            "required",
+                            JsonValue::array(vec![JsonValue::str_val("current_path")]),
+                        ),
+                        (
+                            "properties",
+                            JsonValue::object(vec![
+                                (
+                                    "current_path",
+                                    schema_prop("string", "Path to current release binary or `.wasm` artifact."),
+                                ),
+                                (
+                                    "baseline_path",
+                                    schema_prop("string", "Optional path to baseline binary or `.wasm` artifact for diffing."),
+                                ),
+                                (
+                                    "baseline_bytes",
+                                    schema_prop("integer", "Optional numeric baseline byte size when baseline file is not on disk."),
+                                ),
+                                (
+                                    "max_bytes",
+                                    schema_prop("integer", "Optional hard size ceiling in bytes (e.g. 1048576 for 1 MB)."),
+                                ),
+                                (
+                                    "max_growth_bytes",
+                                    schema_prop("integer", "Optional maximum allowed positive growth in bytes."),
+                                ),
+                                (
+                                    "max_growth_pct",
+                                    schema_prop("number", "Optional maximum allowed positive growth percentage (default: 5.0 when comparing baseline)."),
+                                ),
+                            ]),
                         ),
                     ]),
                 ),
@@ -353,6 +547,9 @@ fn handle_tool_call(id: JsonValue, params: Option<&JsonValue>) -> JsonValue {
         "rust_borrow_diagnostics" => call_borrow_diagnostics(args),
         "rust_hygiene_gate" => call_hygiene_gate(args),
         "rust_crate_overview" => call_crate_overview(args),
+        "rust_expand_macro_scoped" => call_expand_macro_scoped(args),
+        "rust_feature_matrix" => call_feature_matrix(args),
+        "rust_bloat_diff" => call_bloat_diff(args),
         _ => return jsonrpc_error(id, -32602, &format!("Unknown tool: {name}")),
     };
 
@@ -446,6 +643,13 @@ fn call_hygiene_gate(args: Option<&JsonValue>) -> Result<JsonValue, String> {
         if let Some(v) = a.get("max_findings").and_then(JsonValue::as_u64) {
             req.max_findings = v as usize;
         }
+        if let Some(arr) = a.get("exclude_dirs").and_then(JsonValue::as_array) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    req.exclude_dirs.push(s.to_string());
+                }
+            }
+        }
     }
     let report = hygiene::run_hygiene_gate(&req)?;
     Ok(report.to_json())
@@ -459,6 +663,129 @@ fn call_crate_overview(args: Option<&JsonValue>) -> Result<JsonValue, String> {
         .unwrap_or_else(|| PathBuf::from("."));
     let ov = overview::inspect_crate(&path)?;
     Ok(ov.to_json())
+}
+
+fn call_expand_macro_scoped(args: Option<&JsonValue>) -> Result<JsonValue, String> {
+    let mut req = ExpandMacroRequest::default();
+    if let Some(a) = args {
+        if let Some(item) = a.get("item").and_then(JsonValue::as_str) {
+            req.item = item.to_string();
+        }
+        req.manifest_path = a
+            .get("manifest_path")
+            .and_then(JsonValue::as_str)
+            .map(ToString::to_string);
+        req.package = a
+            .get("package")
+            .and_then(JsonValue::as_str)
+            .map(ToString::to_string);
+        if let Some(v) = a.get("lib").and_then(JsonValue::as_bool) {
+            req.lib = v;
+        }
+        req.bin = a
+            .get("bin")
+            .and_then(JsonValue::as_str)
+            .map(ToString::to_string);
+        if let Some(v) = a.get("all_features").and_then(JsonValue::as_bool) {
+            req.all_features = v;
+        }
+        if let Some(v) = a.get("no_default_features").and_then(JsonValue::as_bool) {
+            req.no_default_features = v;
+        }
+        if let Some(arr) = a.get("features").and_then(JsonValue::as_array) {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    req.features.push(s.to_string());
+                }
+            }
+        }
+        if let Some(v) = a.get("max_lines").and_then(JsonValue::as_u64) {
+            req.max_lines = v as usize;
+        }
+        if let Some(v) = a.get("include_comments").and_then(JsonValue::as_bool) {
+            req.include_comments = v;
+        }
+    }
+    let report = macro_expand::run_expand_macro_scoped(&req)?;
+    Ok(report.to_json())
+}
+
+fn call_feature_matrix(args: Option<&JsonValue>) -> Result<JsonValue, String> {
+    let mut req = FeatureMatrixRequest::default();
+    if let Some(a) = args {
+        req.manifest_path = a
+            .get("manifest_path")
+            .and_then(JsonValue::as_str)
+            .map(ToString::to_string);
+        req.package = a
+            .get("package")
+            .and_then(JsonValue::as_str)
+            .map(ToString::to_string);
+        if let Some(v) = a.get("include_no_default").and_then(JsonValue::as_bool) {
+            req.include_no_default = v;
+        }
+        if let Some(v) = a.get("include_default").and_then(JsonValue::as_bool) {
+            req.include_default = v;
+        }
+        if let Some(v) = a.get("include_all_features").and_then(JsonValue::as_bool) {
+            req.include_all_features = v;
+        }
+        if let Some(v) = a
+            .get("include_individual_features")
+            .and_then(JsonValue::as_bool)
+        {
+            req.include_individual_features = v;
+        }
+        if let Some(sets) = a.get("extra_feature_sets").and_then(JsonValue::as_array) {
+            for set in sets {
+                if let Some(inner) = set.as_array() {
+                    let parsed: Vec<String> = inner
+                        .iter()
+                        .filter_map(JsonValue::as_str)
+                        .map(ToString::to_string)
+                        .collect();
+                    if !parsed.is_empty() {
+                        req.extra_feature_sets.push(parsed);
+                    }
+                }
+            }
+        }
+        if let Some(targets) = a.get("targets").and_then(JsonValue::as_array) {
+            for t in targets {
+                if let Some(s) = t.as_str() {
+                    req.targets.push(s.to_string());
+                }
+            }
+        }
+        if let Some(v) = a.get("max_errors_per_cell").and_then(JsonValue::as_u64) {
+            req.max_errors_per_cell = v as usize;
+        }
+    }
+    let report = feature_matrix::run_feature_matrix(&req)?;
+    Ok(report.to_json())
+}
+
+fn call_bloat_diff(args: Option<&JsonValue>) -> Result<JsonValue, String> {
+    let mut req = BloatDiffRequest::default();
+    if let Some(a) = args {
+        if let Some(p) = a.get("current_path").and_then(JsonValue::as_str) {
+            req.current_path = p.to_string();
+        }
+        req.baseline_path = a
+            .get("baseline_path")
+            .and_then(JsonValue::as_str)
+            .map(ToString::to_string);
+        req.baseline_bytes = a.get("baseline_bytes").and_then(JsonValue::as_u64);
+        req.max_bytes = a.get("max_bytes").and_then(JsonValue::as_u64);
+        req.max_growth_bytes = a.get("max_growth_bytes").and_then(JsonValue::as_i64);
+        req.max_growth_pct = a.get("max_growth_pct").and_then(|v| match v {
+            JsonValue::Float(f) => Some(*f),
+            JsonValue::Int(i) => Some(*i as f64),
+            _ => None,
+        });
+    }
+    let report = bloat_diff::run_bloat_diff(&req)?;
+    Ok(report.to_json())
 }
 
 fn jsonrpc_ok(id: JsonValue, result: JsonValue) -> JsonValue {
@@ -522,7 +849,7 @@ mod tests {
             .and_then(|r| r.get("tools"))
             .and_then(JsonValue::as_array)
             .expect("tools array");
-        assert_eq!(tools.len(), 3);
+        assert_eq!(tools.len(), 6);
     }
 
     #[test]

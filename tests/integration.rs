@@ -33,7 +33,7 @@ fn cli_version_selftest_overview_and_hygiene_pass_on_self() {
         .expect("run --version");
     assert!(ver.status.success());
     let ver_str = String::from_utf8_lossy(&ver.stdout);
-    assert!(ver_str.contains("rust-dev-mcp 0.1.0"));
+    assert!(ver_str.contains("rust-dev-mcp 0.2.0"));
 
     let st = Command::new(bin_path())
         .arg("selftest")
@@ -45,7 +45,7 @@ fn cli_version_selftest_overview_and_hygiene_pass_on_self() {
         st_json.get("selftest").and_then(JsonValue::as_str),
         Some("PASS")
     );
-    assert_eq!(st_json.get("tools").and_then(JsonValue::as_i64), Some(3));
+    assert_eq!(st_json.get("tools").and_then(JsonValue::as_i64), Some(6));
 
     let ov = Command::new(bin_path())
         .args(["overview", "."])
@@ -230,7 +230,7 @@ fn mcp_stdio_subprocess_handles_newline_and_errors() {
             .and_then(|r| r.get("tools"))
             .and_then(JsonValue::as_array)
             .map(<[JsonValue]>::len),
-        Some(3)
+        Some(6)
     );
 
     // 3: rust_crate_overview
@@ -349,6 +349,7 @@ fn standalone_test_ignored_when_include_tests_false() {
         max_clones: 2,
         strict: true,
         max_findings: 50,
+        exclude_dirs: Vec::new(),
     })
     .expect("run hygiene");
 
@@ -376,4 +377,210 @@ fn json_parser_edge_cases_unicode_numbers_and_errors() {
     assert!(json::parse("\"\n\"").is_err());
     let deep = "{\"a\":".repeat(70) + "1" + &"}".repeat(70);
     assert!(json::parse(&deep).is_err());
+}
+
+#[test]
+fn hygiene_exclude_dirs_skips_generated_folders_via_cli_and_mcp() {
+    let dir = unique_temp_dir("hygiene_exclude");
+    fs::create_dir_all(dir.join("src")).expect("mkdir src");
+    fs::create_dir_all(dir.join("gen")).expect("mkdir gen");
+    fs::create_dir_all(dir.join("vendor").join("proto")).expect("mkdir vendor/proto");
+
+    fs::write(
+        dir.join("src").join("lib.rs"),
+        "#![forbid(unsafe_code)]\npub fn ok() -> i32 { 42 }\n",
+    )
+    .expect("write lib.rs");
+    fs::write(
+        dir.join("gen").join("auto.rs"),
+        "pub fn gen_bad() { let x: Option<i32> = None; let _ = x.unwrap(); }\n",
+    )
+    .expect("write gen/auto.rs");
+    fs::write(
+        dir.join("vendor").join("proto").join("wire.rs"),
+        "pub fn proto_bad() { unsafe {} }\n",
+    )
+    .expect("write vendor/proto/wire.rs");
+
+    // Without exclusions -> FAIL
+    let fail_rep = hygiene::run_hygiene_gate(&HygieneRequest {
+        path: dir.clone(),
+        ..HygieneRequest::default()
+    })
+    .expect("hygiene fail run");
+    assert_eq!(fail_rep.verdict, "FAIL");
+    assert_eq!(fail_rep.files_scanned, 3);
+
+    // CLI with --exclude-dir gen --exclude-dir vendor/proto --json -> PASS
+    let cli = Command::new(bin_path())
+        .args([
+            "hygiene",
+            &dir.to_string_lossy(),
+            "--exclude-dir",
+            "gen",
+            "--exclude-dir=vendor/proto",
+            "--json",
+        ])
+        .output()
+        .expect("run cli hygiene exclude");
+    assert!(cli.status.success());
+    let cli_json = json::parse(String::from_utf8_lossy(&cli.stdout).trim()).expect("cli json");
+    assert_eq!(
+        cli_json.get("verdict").and_then(JsonValue::as_str),
+        Some("PASS")
+    );
+    assert_eq!(
+        cli_json.get("files_scanned").and_then(JsonValue::as_i64),
+        Some(1)
+    );
+
+    // MCP tools/call rust_hygiene_gate with exclude_dirs array
+    let escaped_dir = dir.to_string_lossy().replace('\\', "\\\\");
+    let mcp_req = format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{{\"name\":\"rust_hygiene_gate\",\"arguments\":{{\"path\":\"{escaped_dir}\",\"exclude_dirs\":[\"gen/\",\"vendor/proto\"]}}}}}}\n"
+    );
+    let mut child = Command::new(bin_path())
+        .arg("serve")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn mcp");
+    {
+        let stdin = child.stdin.as_mut().expect("stdin");
+        stdin.write_all(mcp_req.as_bytes()).expect("write");
+    }
+    let out = child.wait_with_output().expect("wait");
+    let _ = fs::remove_dir_all(&dir);
+    assert!(out.status.success());
+    let resp = json::parse(String::from_utf8_lossy(&out.stdout).trim()).expect("mcp resp");
+    let inner_text = resp
+        .get("result")
+        .and_then(|r| r.get("content"))
+        .and_then(JsonValue::as_array)
+        .and_then(|a| a.first())
+        .and_then(|c| c.get("text"))
+        .and_then(JsonValue::as_str)
+        .expect("content text");
+    let inner = json::parse(inner_text).expect("inner json");
+    assert_eq!(
+        inner.get("verdict").and_then(JsonValue::as_str),
+        Some("PASS")
+    );
+    assert_eq!(
+        inner.get("files_scanned").and_then(JsonValue::as_i64),
+        Some(1)
+    );
+}
+
+#[test]
+fn v020_expand_matrix_and_bloat_tools_work_end_to_end() {
+    let dir = unique_temp_dir("v020_e2e");
+    fs::create_dir_all(dir.join("src")).expect("mkdir src");
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = \"mini_v020\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[features]\ndefault = []\nfast = []\n",
+    )
+    .expect("write Cargo.toml");
+    fs::write(
+        dir.join("src").join("lib.rs"),
+        "#![forbid(unsafe_code)]\n#[derive(Debug, Clone)]\npub struct Token {\n    pub id: u32,\n}\n#[cfg(feature = \"fast\")]\npub fn fast_path(t: &Token) -> u32 { t.id }\n",
+    )
+    .expect("write lib.rs");
+
+    // 1. rust_expand_macro_scoped (either live ok or safe fallback)
+    let exp = Command::new(bin_path())
+        .args(["expand", "Token", &dir.to_string_lossy()])
+        .output()
+        .expect("run expand");
+    assert!(exp.status.success());
+    let exp_json = json::parse(String::from_utf8_lossy(&exp.stdout).trim()).expect("expand json");
+    let status = exp_json
+        .get("status")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("");
+    assert!(
+        status == "ok" || status == "fallback_no_cargo_expand",
+        "unexpected expand status: {status}"
+    );
+    if status == "fallback_no_cargo_expand" {
+        let sites = exp_json
+            .get("static_macro_sites")
+            .and_then(JsonValue::as_array)
+            .expect("static sites");
+        assert!(!sites.is_empty(), "fallback must locate Token derive site");
+    }
+
+    // 2. rust_feature_matrix on mini_v020
+    let mat = Command::new(bin_path())
+        .args(["matrix", &dir.to_string_lossy(), "--individual"])
+        .output()
+        .expect("run matrix");
+    assert!(mat.status.success());
+    let mat_json = json::parse(String::from_utf8_lossy(&mat.stdout).trim()).expect("matrix json");
+    assert_eq!(
+        mat_json.get("verdict").and_then(JsonValue::as_str),
+        Some("PASS")
+    );
+    assert!(
+        mat_json
+            .get("passed_cells")
+            .and_then(JsonValue::as_i64)
+            .unwrap_or(0)
+            >= 3
+    );
+    let cfgs = mat_json
+        .get("cfg_gates_found")
+        .and_then(JsonValue::as_array)
+        .expect("cfg gates");
+    assert!(cfgs
+        .iter()
+        .any(|v| v.as_str() == Some("feature = \"fast\"")));
+
+    // 3. rust_bloat_diff comparing two synthetic WASM files
+    let base_wasm = dir.join("base.wasm");
+    let cur_wasm = dir.join("cur.wasm");
+    let mut b_bytes = vec![0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00, 10, 10];
+    b_bytes.extend(std::iter::repeat(0x01).take(10));
+    let mut c_bytes = vec![0x00, b'a', b's', b'm', 0x01, 0x00, 0x00, 0x00, 10, 30];
+    c_bytes.extend(std::iter::repeat(0x01).take(30));
+    fs::write(&base_wasm, &b_bytes).expect("write base.wasm");
+    fs::write(&cur_wasm, &c_bytes).expect("write cur.wasm");
+
+    let bloat_fail = Command::new(bin_path())
+        .args([
+            "bloat",
+            &cur_wasm.to_string_lossy(),
+            "--baseline",
+            &base_wasm.to_string_lossy(),
+            "--max-growth-pct",
+            "5.0",
+        ])
+        .output()
+        .expect("run bloat");
+    assert!(
+        !bloat_fail.status.success(),
+        "expected FAIL on >5% WASM bloat"
+    );
+    let bloat_json =
+        json::parse(String::from_utf8_lossy(&bloat_fail.stdout).trim()).expect("bloat json");
+    assert_eq!(
+        bloat_json.get("verdict").and_then(JsonValue::as_str),
+        Some("FAIL")
+    );
+    assert_eq!(
+        bloat_json.get("format").and_then(JsonValue::as_str),
+        Some("WASM")
+    );
+    assert_eq!(
+        bloat_json.get("delta_bytes").and_then(JsonValue::as_i64),
+        Some(20)
+    );
+    assert_eq!(
+        bloat_json
+            .get("growth_exceeded")
+            .and_then(JsonValue::as_bool),
+        Some(true)
+    );
+
+    let _ = fs::remove_dir_all(&dir);
 }
