@@ -482,6 +482,19 @@ mod tests {
     }
 
     #[test]
+    fn decodes_bmp_unicode_escapes() {
+        let decoded = parse(r#""\u0041\u00E9\u6771""#).expect("valid Unicode escapes");
+        assert_eq!(decoded.as_str(), Some("Aé東"));
+    }
+
+    #[test]
+    fn decodes_adjacent_surrogate_pairs_between_ascii_characters() {
+        let decoded =
+            parse(r#""x\uD834\uDD1E\uD83D\uDE80y""#).expect("valid adjacent surrogate pairs");
+        assert_eq!(decoded.as_str(), Some("x\u{1D11E}\u{1F680}y"));
+    }
+
+    #[test]
     fn rejects_excessive_nesting_and_trailing_tokens() {
         let deep = "[".repeat(80) + &"]".repeat(80);
         assert!(parse(&deep).is_err());
