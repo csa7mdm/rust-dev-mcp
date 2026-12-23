@@ -2,6 +2,8 @@
 
 [![CI (3-OS Rust)](https://github.com/csa7mdm/rust-dev-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/csa7mdm/rust-dev-mcp/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/rust-dev-mcp.svg)](https://crates.io/crates/rust-dev-mcp)
+[![Crates.io downloads](https://img.shields.io/crates/d/rust-dev-mcp.svg)](https://crates.io/crates/rust-dev-mcp)
+[![GitHub stars](https://img.shields.io/github/stars/csa7mdm/rust-dev-mcp.svg)](https://github.com/csa7mdm/rust-dev-mcp/stargazers)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/csa7mdm/rust-dev-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/csa7mdm/rust-dev-mcp)
 
@@ -38,6 +40,8 @@ rust-dev-mcp selftest
 rust-dev-mcp hygiene .
 rust-dev-mcp diagnose .
 ```
+
+> **Using rust-dev-mcp with your AI coding agent?** If compact borrow diagnostics or feature-matrix token savings helped your workflow, a [GitHub star](https://github.com/csa7mdm/rust-dev-mcp/stargazers) helps other Rust devs find it (and [open an issue](https://github.com/csa7mdm/rust-dev-mcp/issues/new) if a workspace layout needs work).
 
 ---
 
