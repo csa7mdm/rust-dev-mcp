@@ -47,7 +47,12 @@ rust-dev-mcp diagnose .
 
 ## MCP Client Configuration
 
-Add `rust-dev-mcp` to Claude Desktop, Cursor, Codex, Antigravity, or any MCP-compatible host:
+Install `rust-dev-mcp` first. The editor must be able to find the binary on its
+`PATH`; if it cannot, replace `command` with the full path to the executable.
+
+### Clients using `mcpServers`
+
+For clients that expect a top-level `mcpServers` object:
 
 ```json
 {
@@ -61,6 +66,59 @@ Add `rust-dev-mcp` to Claude Desktop, Cursor, Codex, Antigravity, or any MCP-com
 ```
 
 ---
+
+### VS Code
+
+For an editor-managed MCP connection, add this to `.vscode/mcp.json` at the
+workspace root. Merge the entry into an existing `servers` object if needed.
+
+```json
+{
+  "servers": {
+    "rust-dev-mcp": {
+      "type": "stdio",
+      "command": "rust-dev-mcp",
+      "args": ["serve"]
+    }
+  }
+}
+```
+
+For a new Copilot harness configuration, use the workspace-root `.mcp.json`
+instead. It uses `mcpServers`, not `servers`:
+
+```json
+{
+  "mcpServers": {
+    "rust-dev-mcp": {
+      "type": "stdio",
+      "command": "rust-dev-mcp",
+      "args": ["serve"],
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+See the [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#portable-configuration) for configuration scope and trust settings.
+
+### Zed
+
+Open the settings JSON with `zed: open settings file` and add this entry under
+`context_servers`, keeping any existing server entries.
+
+```json
+{
+  "context_servers": {
+    "rust-dev-mcp": {
+      "command": "rust-dev-mcp",
+      "args": ["serve"]
+    }
+  }
+}
+```
+
+See [Zed's custom MCP server documentation](https://zed.dev/docs/ai/mcp#as-custom-servers).
 
 ## MCP Tools (v0.2.0)
 
