@@ -6,6 +6,7 @@
 [![GitHub stars](https://img.shields.io/github/stars/csa7mdm/rust-dev-mcp.svg)](https://github.com/csa7mdm/rust-dev-mcp/stargazers)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/csa7mdm/rust-dev-mcp/badge)](https://scorecard.dev/viewer/?uri=github.com/csa7mdm/rust-dev-mcp)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18981/badge)](https://www.bestpractices.dev/projects/18981)
 
 **Zero-unsafe, zero-dependency Pure-Rust MCP server (`410.0 KB` release binary, `0` external crates) that turns noisy `cargo check`, macro expansion, feature matrix, and binary/WASM bloat checks into compact AI-agent JSON fix-plans and deterministic anti-`unsafe`/`.unwrap()`/`.clone()` hygiene gates.**
 
